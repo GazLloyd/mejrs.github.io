@@ -18,7 +18,48 @@ import {current_mapversion} from "../../current_mapversion.js";
 import plot_map_labels from "../../js/plugins/leaflet.labels.js";
 window.plot_map_labels = plot_map_labels;
 
+
+
 void (function (global) {
+    const e = (t, params) => {
+        const el = document.createElement(t);
+        if (t === 'input') {
+            el.autocomplete = 'off';
+        }
+        if (params !== undefined) {
+            if (params.text) {
+                el.textContent = params.text;
+            } else if (params.html) {
+                el.innerHTML = params.html;
+            }
+            if (params.class) {
+                el.className = params.class;
+            }
+            if (params.id) {
+                el.id = params.id;
+            }
+            if (params.attr) {
+                for (let [k, v] of Object.entries(params.attr)) {
+                    el.setAttribute(k, v);
+                }
+            }
+            if (params.prepend) {
+                el.prepend(...params.prepend);
+            }
+            if (params.append) {
+                el.append(...params.append);
+            }
+            if (params.on) {
+                for (const k of Object.keys(params.on)) {
+                    const evs = k.split(' ');
+                    for (const ev of evs) {
+                        el.addEventListener(ev, params.on[k]);
+                    }
+                }
+            }
+        }
+        return el;
+    };
     let runescape_map = (global.runescape_map = L.gameMap("map", {
         maxBounds: [
             [-1000, -1000],
@@ -155,27 +196,121 @@ void (function (global) {
         drawText: false,
         cutPolygon: false,
         rotateMode: false,
+        removalMode: true
     });
-    runescape_map.on('pm:create', e=>{
-        console.log('pm:create', e);
-        e.layer.bindPopup(layer=>{
+    runescape_map.pm.Toolbar.createCustomControl({
+        name: "copy-polys",
+        block: "custom",
+        title: "Copy custom lines",
+        className: "leaflet-pm-icons-copy",
+        actions: [
+            {
+                text: "Copy polygons as json",
+                onClick: (e)=>{
+                    const shapes = runescape_map.pm.getGeomanDrawLayers();
+                    const out = [];
+                    for (const shape of shapes) {
+                        const s = {
+                            coords: shape.getLatLngs ? shape.getLatLngs() : shape.getLatLng(),
+                            shape: shape._gazmap_shape
+                        };
+                        const name = shape._gazmap_input;
+                        if (name) {
+                            s.name = name.value;
+                        }
+                        out.push(s);
+                    }
+                    console.log('EXPORT', out)
+                    prompt("Here is your JSON, please copy it:", JSON.stringify(out));
+                },
+                name: "copy-polys-action"
+            }
+        ]
+
+    });
+    runescape_map.pm.Toolbar.createCustomControl({
+        name: "import-polys",
+        block: "custom",
+        title: "Import custom lines",
+        className: "leaflet-pm-icons-import",
+        actions: [
+            {
+                text: "Import polygons from json",
+                onClick: (e)=>{
+                    const txt = prompt("Please paste your JSON here");
+                    let val;
+                    try {
+                        val = JSON.parse(txt);
+                    } catch {
+                        alert('Invalid JSON provided');
+                        return;
+                    }
+                    for (const shape of val) {
+                        if (shape.shape && shape.coords) {
+                            let leafletshape;
+                            switch (shape.shape) {
+                                case 'Rectangle':
+                                case 'Marker':
+                                case 'Polygon':
+                                    leafletshape = shape.shape.toLowerCase();
+                                    break;
+                                case 'Line':
+                                    leafletshape = 'polyline';
+                                    break;
+                            }
+                            if (leafletshape) {
+                                const layer = L[leafletshape](shape.coords);
+                                layer._drawnByGeoman = true;
+                                layer._gazmap_name = shape.name;
+                                layer.addTo(runescape_map.pm._getContainingLayer());
+                                runescape_map.pm.Draw[shape.shape]._fireCreate(layer);
+                            }
+
+                        }
+                    }
+
+                },
+                name: "import-polys-action"
+            }
+        ]
+
+    });
+    runescape_map.on('pm:create', ev=>{
+        console.log('pm:create', ev);
+        ev.layer._gazmap_shape = ev.shape; //attach shape for exporting
+        ev.layer.bindPopup(layer=>{
             console.log('layer', layer);
             let ltlg;
             try {
                 ltlg = layer.getLatLngs();
-            } catch (e) {
+            } catch (ex) {
                 ltlg = [layer.getLatLng()];
             }
             if (ltlg.length === 1 && Array.isArray(ltlg[0])) ltlg = ltlg[0];
             console.log('getLatLngs', ltlg);
-            let str = `Points:<ul style="margin:0;">`;
-            let str2 = [];
+            const input = e('input', {class:'gazmap-poly-name', attr:{name:`gazmap-poly-name-id${ev.layer._leaflet_id}`, id:`gazmap-poly-name-id${ev.layer._leaflet_id}`, type:'text'}});
+            if (ev.layer._gazmap_name) input.value = ev.layer._gazmap_name;
+            ev.layer._gazmap_input = input;
+            const ul = e('ul')
+            const str2 = [];
             for (const ll of ltlg) {
-                str += `<li>${ll.lng}, ${ll.lat}</li>`;
+                ul.append(e('li', {text: `${ll.lng}, ${ll.lat}`}));
                 str2.push(`${ll.lng},${ll.lat}`);
             }
-            str += '</ul>For templates:<br><span style="font-family:monospace;">'+str2.join(';')+'</span>';
-            return str;
+            const wrapper = e('div', {
+                class: 'gazmap-popup',
+                append: [
+                    e('label', {text:'Name:', attr:{for:`gazmap-poly-name-id${ev.layer._leaflet_id}`}}),
+                    input,
+                    e('br'),
+                    'Points:',
+                    ul,
+                    'For templates:',
+                    e('br'),
+                    e('span', {class:'gazmap-code', text:str2.join(';')})
+                ]
+            });
+            return wrapper;
         });
     });
 })(this || window);
